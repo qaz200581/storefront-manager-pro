@@ -179,14 +179,14 @@ export default function Auth() {
                 <form onSubmit={handleSignUp} className="space-y-4">
                   <div className="space-y-2">
                     <Label htmlFor="store-name" className="text-sm font-medium">
-                      店家名稱
+                      你的名字
                     </Label>
                     <div className="relative">
                       <Store className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                       <Input
                         id="store-name"
                         type="text"
-                        placeholder="您的店家名稱"
+                        placeholder="您的名字"
                         value={storeName}
                         onChange={(e) => setStoreName(e.target.value)}
                         className="pl-10"

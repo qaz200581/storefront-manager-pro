@@ -8,20 +8,35 @@ import {
 import { supabase } from '@/integrations/supabase/client';
 import type { Session, User } from '@supabase/supabase-js';
 import type { Tables } from '@/integrations/supabase/types';
+import { INVALID } from 'zod';
 
-type UserRole = 'admin' | 'store' | null;
 
 /**
  * 擴充後的 User 型別
  */
-export type EnrichedUser = User & {
+import { Database } from "@/integrations/supabase/types";
+
+type AppRole = Database["public"]["Enums"]["app_role"];
+
+export type EnrichedUser = {
+  id: string;
+  email?: string;
+
+  /** 系統層角色（來自 user_roles / get_user_app_role） */
+  appRole: AppRole;
+
+  /** 舊的 super admin（可以之後移除） */
   profile: Tables<'profiles'> | null;
-  accessibleStores: Array<{
-    role: Tables<'store_users'>['role'];
-    store: Pick<Tables<'stores'>, 'id' | 'name' | 'status'>;
-  }>;
-  isSuperAdmin: boolean;
+  /** 使用者可存取的店家 */
+  accessibleStores?: {
+    store: {
+      id: string;
+      name: string;
+    };
+    role: Database["public"]["Enums"]["store_role"];
+  }[];
 };
+
 
 /**
  * Auth Context 型別
@@ -34,7 +49,8 @@ interface AuthContextType {
   signUp: (
     email: string,
     password: string,
-    storeName: string
+    storeName: string,
+    inviteToken?: string,
   ) => Promise<{ error: Error | null }>;
   signOut: () => Promise<void>;
 }
@@ -53,7 +69,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
    * 取得完整用戶資料
    */
   const fetchUserDetails = async (baseUser: User): Promise<EnrichedUser> => {
-    const [profileRes, storeUsersRes, adminRoleRes] = await Promise.all([
+    const [profileRes, storeUsersRes, userRolesRes] = await Promise.all([
       supabase
         .from('profiles')
         .select('*')
@@ -66,20 +82,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         .eq('user_id', baseUser.id)
         .eq('status', '啟用'),
 
-      supabase.rpc('has_role', {
-        _role: 'admin',
-        _user_id: baseUser.id,
-      }),
+      // 關鍵修正：直接查詢 user_roles 表取得角色字串
+      supabase
+        .from('user_roles')
+        .select('role')
+        .eq('user_id', baseUser.id)
+        .maybeSingle(),
     ]);
 
-    if (profileRes.error) console.error(profileRes.error);
-    if (storeUsersRes.error) console.error(storeUsersRes.error);
-    if (adminRoleRes.error) console.error(adminRoleRes.error);
+    if (profileRes.error) console.error("Profile Error:", profileRes.error);
+    if (storeUsersRes.error) console.error("StoreUsers Error:", storeUsersRes.error);
+    if (userRolesRes.error) console.error("UserRoles Error:", userRolesRes.error);
+
+    // 解析真正的系統角色
+    // 如果資料庫沒資料，預設給 'store' (對齊你的 Enum)，而不是 'user'
+    const dbAppRole = userRolesRes.data?.role as AppRole;
+    const finalAppRole: AppRole = dbAppRole || 'store';
 
     const accessibleStores =
       storeUsersRes.data
         ?.map((su) => {
-          // 增加一個型別檢查，確保 su.stores 是一個物件而不是 null
           if (su.stores && typeof su.stores === 'object' && !Array.isArray(su.stores)) {
             return {
               store: su.stores as Pick<Tables<'stores'>, 'id' | 'name' | 'status'>,
@@ -92,9 +114,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     return {
       ...baseUser,
+      appRole: finalAppRole, // 這裡現在會正確拿到 "admin"
       profile: profileRes.data,
       accessibleStores,
-      isSuperAdmin: adminRoleRes.data === true,
     };
   };
 

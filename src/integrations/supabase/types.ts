@@ -14,6 +14,21 @@ export type Database = {
   }
   public: {
     Tables: {
+      app_metadata: {
+        Row: {
+          key: string
+          last_updated_at: string
+        }
+        Insert: {
+          key: string
+          last_updated_at?: string
+        }
+        Update: {
+          key?: string
+          last_updated_at?: string
+        }
+        Relationships: []
+      }
       order_items: {
         Row: {
           id: string
@@ -102,62 +117,68 @@ export type Database = {
       }
       products: {
         Row: {
+          barcode: string | null
+          brand: string | null
           category: string | null
+          color: string | null
           created_at: string
           dealer_price: number | null
           description: string | null
           id: string
           image_url: string | null
-          is_active: boolean
+          model: string | null
           name: string
           parent_product_id: string | null
           price: number
           retail_price: number | null
-          status: string
+          series: string | null
+          status: Database["public"]["Enums"]["ProductSatus"]
           stock: number
-          table_col_title: string | null
-          table_row_title: string | null
-          table_title: string | null
+          table_settings: Json | null
           unit: string
           updated_at: string
         }
         Insert: {
+          barcode?: string | null
+          brand?: string | null
           category?: string | null
+          color?: string | null
           created_at?: string
           dealer_price?: number | null
           description?: string | null
           id?: string
           image_url?: string | null
-          is_active?: boolean
+          model?: string | null
           name: string
           parent_product_id?: string | null
           price: number
           retail_price?: number | null
-          status?: string
+          series?: string | null
+          status?: Database["public"]["Enums"]["ProductSatus"]
           stock?: number
-          table_col_title?: string | null
-          table_row_title?: string | null
-          table_title?: string | null
+          table_settings?: Json | null
           unit?: string
           updated_at?: string
         }
         Update: {
+          barcode?: string | null
+          brand?: string | null
           category?: string | null
+          color?: string | null
           created_at?: string
           dealer_price?: number | null
           description?: string | null
           id?: string
           image_url?: string | null
-          is_active?: boolean
+          model?: string | null
           name?: string
           parent_product_id?: string | null
           price?: number
           retail_price?: number | null
-          status?: string
+          series?: string | null
+          status?: Database["public"]["Enums"]["ProductSatus"]
           stock?: number
-          table_col_title?: string | null
-          table_row_title?: string | null
-          table_title?: string | null
+          table_settings?: Json | null
           unit?: string
           updated_at?: string
         }
@@ -300,12 +321,16 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      can_manage_store: { Args: { target_store_id: string }; Returns: boolean }
+      get_role_weight: { Args: { r: string }; Returns: number }
       get_user_accessible_stores: {
         Args: { _user_id: string }
-        Returns: string[]
+        Returns: {
+          id: string
+        }[]
       }
       get_user_app_role: {
-        Args: { p_user_id: string }
+        Args: { _user_id: string }
         Returns: Database["public"]["Enums"]["app_role"]
       }
       get_user_stores_with_roles: {
@@ -322,13 +347,18 @@ export type Database = {
           user_role: Database["public"]["Enums"]["store_role"]
         }[]
       }
-      has_role: {
-        Args: {
-          _role: Database["public"]["Enums"]["app_role"]
-          _user_id: string
-        }
-        Returns: boolean
-      }
+      has_role:
+        | {
+            Args: {
+              _role: Database["public"]["Enums"]["app_role"]
+              _user_id: string
+            }
+            Returns: boolean
+          }
+        | { Args: { _role: string; _user_id: string }; Returns: boolean }
+      has_store_access: { Args: { _store_id: string }; Returns: boolean }
+      is_admin: { Args: never; Returns: boolean }
+      is_store_manager: { Args: { _store_id: string }; Returns: boolean }
       user_has_store_access: {
         Args: { _store_id: string; _user_id: string }
         Returns: boolean
@@ -339,7 +369,8 @@ export type Database = {
       }
     }
     Enums: {
-      app_role: "admin" | "store" | "manager" | "store_manager"
+      app_role: "admin" | "system_manager" | "store" | "store_manager"
+      ProductSatus: "上架中" | "售完停產" | "預購中" | "停產"
       store_role: "store_manager" | "manager" | "employee"
     }
     CompositeTypes: {
@@ -468,7 +499,8 @@ export type CompositeTypes<
 export const Constants = {
   public: {
     Enums: {
-      app_role: ["admin", "store", "manager", "store_manager"],
+      app_role: ["admin", "system_manager", "store", "store_manager"],
+      ProductSatus: ["上架中", "售完停產", "預購中", "停產"],
       store_role: ["store_manager", "manager", "employee"],
     },
   },
