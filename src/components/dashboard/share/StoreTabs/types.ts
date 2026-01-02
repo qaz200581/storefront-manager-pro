@@ -13,7 +13,7 @@ export const STATUS_LABEL: Record<StoreStatus, string> = {
 // 角色優先級（數字越小優先級越高）
 export const APP_ROLE_PRIORITY: Record<AppRole, number> = {
   admin: 1,
-  manager: 2,
+  system_manager: 2,
   store_manager: 3,
   store: 4,
 };
@@ -21,7 +21,7 @@ export const APP_ROLE_PRIORITY: Record<AppRole, number> = {
 // 角色標籤
 export const APP_ROLE_LABEL: Record<AppRole, string> = {
   admin: '系統管理員',
-  manager: '管理者',
+  system_manager: '管理者',
   store_manager: '店長',
   store: '店員',
 };

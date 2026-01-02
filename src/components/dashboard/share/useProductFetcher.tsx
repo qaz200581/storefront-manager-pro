@@ -6,6 +6,7 @@ import { Product } from "@/components/dashboard/share/types";
 
 const LOCAL_CACHE_KEY = 'all_products_cache';
 const VERSION_CACHE_KEY = 'products_version_ts';
+const METADATA_KEY = 'products';
 
 export function useProductFetcher(isOpen: boolean) {
   const [isLoading, setLoading] = useState(false);
@@ -14,44 +15,65 @@ export function useProductFetcher(isOpen: boolean) {
 
   const fetchAllProductsWithCacheValidation = useCallback(async () => {
     setLoading(true);
-
-    // Check local cache first
     const cachedProducts = localStorage.getItem(LOCAL_CACHE_KEY);
-    const cachedTimestamp = localStorage.getItem(VERSION_CACHE_KEY);
-    const now = Date.now();
-    const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
-    console.log("記憶體時間戳",cachedTimestamp)
-    console.log("時間戳產品",cachedProducts)
-    
-    // Use cache if valid
-    if (cachedProducts && cachedTimestamp && (now - parseInt(cachedTimestamp)) < CACHE_TTL) {
-      setAllProducts(JSON.parse(cachedProducts) as Product[]);
+    const cachedVersion = localStorage.getItem(VERSION_CACHE_KEY);
+
+    try {
+      // 1. 取得遠端版本資訊
+      const { data: metadata, error: metaError } = await supabase
+        .from('app_metadata')
+        .select('last_updated_at')
+        .eq('key', METADATA_KEY)
+        .maybeSingle(); // 使用 maybeSingle 避免找不到資料時報錯
+
+      const serverTimestamp = metadata?.last_updated_at ? new Date(metadata.last_updated_at).getTime() : null;
+      const cachedTs = cachedVersion ? parseInt(cachedVersion) : null;
+
+      // 2. 比對快取：若版本一致且有快取資料，直接解析
+      if (cachedProducts && serverTimestamp && cachedTs && serverTimestamp <= cachedTs) {
+        try {
+          const parsed = JSON.parse(cachedProducts);
+          if (Array.isArray(parsed)) {
+            setAllProducts(parsed);
+            setLoading(false);
+            return;
+          }
+        } catch (e) {
+          console.error("快取解析失敗", e);
+        }
+      }
+
+      // 3. 抓取新資料
+      const { data, error } = await supabase
+        .from('products')
+        .select('*')
+        .neq('status', '停產')
+        .order('name');
+
+      if (error) throw error;
+
+      const products = data as Product[];
+      setAllProducts(products);
+
+      // 4. 同步到本地儲存
+      localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(products));
+      // 存入最新的 serverTimestamp，若無則存現在時間
+      localStorage.setItem(VERSION_CACHE_KEY, String(serverTimestamp || Date.now()));
+
+    } catch (err) {
+      console.error('Fetch 發生錯誤:', err);
+      toast.error('資料載入失敗，顯示舊有快取');
+
+      // 發生錯誤時的備援：嘗試讀取舊快取
+      if (cachedProducts) {
+        setAllProducts(JSON.parse(cachedProducts));
+      }
+    } finally {
       setLoading(false);
-      return;
     }
-
-    // Fetch fresh data
-    const { data, error } = await supabase
-      .from('products')
-      .select('*')
-      .neq('status', '停產')
-      .order('name');
-
-    if (error) {
-      toast.error('無法載入產品列表');
-      setLoading(false);
-      return;
-    }
-
-    const products = (data as unknown) as Product[];
-    console.log("fetch 獲得的產品", products);
-    localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(products));
-    localStorage.setItem(VERSION_CACHE_KEY, String(now));
-
-    setAllProducts(products);
-    setLoading(false);
   }, []);
 
+  // 當視窗打開且還沒有資料時才觸發
   useEffect(() => {
     if (isOpen && allProducts.length === 0) {
       fetchAllProductsWithCacheValidation();

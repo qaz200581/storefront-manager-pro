@@ -17,7 +17,7 @@ type ViewMode = 'list' | 'add-store' | 'edit-store' | 'users' | 'add-user' | 'ed
 
 export default function StoresTab() {
     const { user } = useAuth();
-    const { isAdmin, isManager, isStoreManager, getStoreRole } = useUserRole();
+    const { isAdmin, isSystemManager, isStoreManager, getStoreRole } = useUserRole();
 
     const [stores, setStores] = useState<StoreWithRole[]>([]);
     const [storeUsers, setStoreUsers] = useState<StoreUser[]>([]);
@@ -36,20 +36,38 @@ export default function StoresTab() {
         if (!user) return;
 
         try {
-            // Use RPC to get stores and user's role in each store
-            const { data, error } = await supabase.rpc('get_user_stores_with_roles', {
-                p_user_id: user.id,
-            }) as { data: StoreWithRole[] | null; error: any };
+            let storesData: StoreWithRole[] = [];
 
-            if (error) throw error;
+            if (isAdmin || isSystemManager) {
+                // --- A. 管理員路徑 (上帝視角) ---
+                // 直接抓取所有店家，不再受 RPC 的 JOIN 限制
+                const { data, error } = await supabase
+                    .from('stores')
+                    .select('*')
+                    .order('created_at', { ascending: false });
 
-            if (Array.isArray(data)) {
-                // Sort by created_at descending, as the RPC doesn't guarantee order
-                data.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-                setStores(data);
+                if (error) throw error;
+
+                // 將資料包裝成一致的格式 (因為 Admin 在店家層級沒有特定角色，我們賦予虛擬的 'admin' 角色)
+                storesData = (data || []).map(s => ({
+                    ...s,
+                    user_role: 'store_manager' // 管理員在 UI 上應具備最高權限
+                })) as unknown as StoreWithRole[];
+
             } else {
-                setStores([]);
+                // --- B. 一般用戶路徑 (關聯視角) ---
+                const { data, error } = await supabase.rpc('get_user_stores_with_roles', {
+                    p_user_id: user.id,
+                });
+
+                if (error) throw error;
+                storesData = data || [];
             }
+
+            // 統一排序並更新 State
+            storesData.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+            setStores(storesData);
+
         } catch (error) {
             console.error('Error fetching stores:', error);
             toast.error('無法載入店家資料');
@@ -57,33 +75,54 @@ export default function StoresTab() {
             setIsLoading(false);
         }
     };
-
     const fetchStoreUsers = async (storeId: string) => {
         setIsLoading(true);
         try {
-            const { data, error } = await supabase
+            // 1. 獲取該店的所有關聯用戶
+            const { data: storeUsers, error: suError } = await supabase
                 .from('store_users')
                 .select('*')
                 .eq('store_id', storeId)
                 .order('created_at', { ascending: false });
 
-            if (error) throw error;
+            if (suError) throw suError;
 
-            // Fetch profiles for users
-            const userIds = data?.map(u => u.user_id) || [];
+            const userIds = storeUsers?.map(u => u.user_id) || [];
             if (userIds.length > 0) {
-                const { data: profiles } = await supabase
+                // 2. 聯表查詢：同時取得 Profile 和他在 user_roles 表的系統角色
+                // 注意：這裡假設你已經有 user_roles 表了
+                const { data: userDetails, error: pError } = await supabase
                     .from('profiles')
-                    .select('id, email, user_name')
+                    .select(`
+                    id, 
+                    email, 
+                    user_name,
+                    user_roles ( role )
+                `)
                     .in('id', userIds);
 
-                const profilesMap = new Map(profiles?.map(p => [p.id, p]) || []);
-                const usersWithProfiles = data?.map(u => ({
-                    ...u,
-                    profile: profilesMap.get(u.user_id),
-                })) || [];
+                if (pError) throw pError;
 
-                setStoreUsers(usersWithProfiles);
+                // 3. 組合數據
+                const detailsMap = new Map(userDetails?.map(u => [u.id, u]) || []);
+                // 修正後的組合數據邏輯
+                const finalUsers = storeUsers?.map(u => {
+                    const detail = detailsMap.get(u.user_id);
+
+                    // 關鍵修正：從陣列中取出第一個角色的值
+                    // 使用 optional chaining 確保安全
+                    const appRole = Array.isArray(detail?.user_roles)
+                        ? detail?.user_roles[0]?.role
+                        : null;
+
+                    return {
+                        ...u,
+                        profile: detail,
+                        app_role: appRole // 這裡拿到的就會是 "admin" | "system_manager" 等
+                    };
+                }) || [];
+
+                setStoreUsers(finalUsers);
             } else {
                 setStoreUsers([]);
             }
@@ -269,20 +308,20 @@ export default function StoresTab() {
     };
 
     // 權限檢查：只有 admin 和 manager 可以新增店家
-    const canAddStore = isAdmin || isManager;
-    
+    const canAddStore = isAdmin || isSystemManager;
+
     // 權限檢查：根據店家角色決定是否可以編輯
     const canEditStore = (store: StoreWithRole) => {
         if (isAdmin) return true;
-        if (isManager && store.user_role) return true;
+        if (isSystemManager && store.user_role) return true;
         if (store.user_role === 'store_manager') return true;
         return false;
     };
-    
+
     // 權限檢查：根據店家角色決定是否可以管理用戶
     const canManageUsers = (store: StoreWithRole) => {
         if (isAdmin) return true;
-        if (isManager && store.user_role) return true;
+        if (isSystemManager && store.user_role) return true;
         if (store.user_role === 'store_manager') return true;
         return false;
     };
